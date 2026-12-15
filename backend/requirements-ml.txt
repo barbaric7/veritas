@@ -1,0 +1,13 @@
+# Optional local ML & PDF dependencies (install when running local GPU/CPU inference & PDF export)
+# For RTX 3050 4GB CUDA 12.x, install PyTorch CUDA wheel from https://pytorch.org/get-started/locally/
+torch>=2.3.0
+torchaudio>=2.3.0
+transformers>=4.45.0
+librosa>=0.10.2
+soundfile>=0.12.1
+scipy>=1.13.0
+numpy>=1.26.0
+opencv-python>=4.10.0
+mediapipe>=0.10.14
+webrtcvad-wheels>=2.0.14
+reportlab>=4.2.0
