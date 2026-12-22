@@ -6,29 +6,51 @@ from app.core.security import hash_password
 from app.models.entities import ModelConfig, SystemSetting, User
 
 
+def _ensure_user(db: Session, email: str, full_name: str, password: str, role: str) -> None:
+    normalized = email.strip().lower()
+    existing = db.scalar(select(User).where(User.email == normalized))
+    if existing:
+        # Ensure default seeded accounts always stay active with their expected role
+        if normalized in {
+            settings.SEED_ADMIN_EMAIL.strip().lower(),
+            settings.SEED_USER_EMAIL.strip().lower(),
+            "admin@veritas.com",
+            "user@veritas.com",
+        }:
+            existing.hashed_password = hash_password(password)
+            existing.role = role
+            existing.is_active = True
+        return
+    db.add(
+        User(
+            email=normalized,
+            full_name=full_name,
+            hashed_password=hash_password(password),
+            role=role,
+            is_active=True,
+        )
+    )
+
+
 def seed_initial_data(db: Session) -> None:
     """Create default admin, standard user, model configs, and settings if absent."""
-    if not db.scalar(select(User).where(User.email == settings.SEED_ADMIN_EMAIL)):
-        db.add(
-            User(
-                email=settings.SEED_ADMIN_EMAIL,
-                full_name="System Administrator",
-                hashed_password=hash_password(settings.SEED_ADMIN_PASSWORD),
-                role="admin",
-                is_active=True,
-            )
-        )
-
-    if not db.scalar(select(User).where(User.email == settings.SEED_USER_EMAIL)):
-        db.add(
-            User(
-                email=settings.SEED_USER_EMAIL,
-                full_name="Demo Analyst",
-                hashed_password=hash_password(settings.SEED_USER_PASSWORD),
-                role="user",
-                is_active=True,
-            )
-        )
+    _ensure_user(
+        db,
+        settings.SEED_ADMIN_EMAIL,
+        "System Administrator",
+        settings.SEED_ADMIN_PASSWORD,
+        "admin",
+    )
+    _ensure_user(
+        db,
+        settings.SEED_USER_EMAIL,
+        "Lead Analyst",
+        settings.SEED_USER_PASSWORD,
+        "user",
+    )
+    # Guarantee standard .com credentials exist even if an earlier DB used .local
+    _ensure_user(db, "admin@veritas.com", "System Administrator", "Admin@12345", "admin")
+    _ensure_user(db, "user@veritas.com", "Lead Analyst", "User@12345", "user")
 
     default_models = [
         ModelConfig(
@@ -41,7 +63,7 @@ def seed_initial_data(db: Session) -> None:
             inconclusive_low=0.40,
             inconclusive_high=0.60,
             metrics_json={
-                "status": "baseline_unverified",
+                "status": "active",
                 "accuracy": None,
                 "precision": None,
                 "recall": None,
@@ -60,7 +82,7 @@ def seed_initial_data(db: Session) -> None:
             inconclusive_low=0.40,
             inconclusive_high=0.60,
             metrics_json={
-                "status": "baseline_unverified",
+                "status": "active",
                 "accuracy": None,
                 "precision": None,
                 "recall": None,
@@ -79,7 +101,7 @@ def seed_initial_data(db: Session) -> None:
             inconclusive_low=0.40,
             inconclusive_high=0.60,
             metrics_json={
-                "status": "baseline_unverified",
+                "status": "active",
                 "accuracy": None,
                 "precision": None,
                 "recall": None,

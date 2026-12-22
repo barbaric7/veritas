@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Activity, Lock, Mail, User as UserIcon } from "lucide-react";
 import { extractApiError } from "../api/client";
+import { VeritasLockup } from "../components/VeritasLogo";
 import { useAuth } from "../context/AuthContext";
 
 export function RegisterPage() {
@@ -19,7 +19,7 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       await register(email, fullName, password);
-      navigate("/analyze");
+      navigate("/overview");
     } catch (err: unknown) {
       setError(extractApiError(err, "Registration failed"));
     } finally {
@@ -28,86 +28,77 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F4F7FA] p-6">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-blue-600 text-white">
-            <Activity className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-display text-xl font-bold text-slate-900">Create Analyst Account</h1>
-            <p className="text-xs text-slate-500">Access audio, video, and multimodal verification</p>
-          </div>
+    <div className="min-h-screen flex items-center justify-center bg-[#0B0B0C] text-[#F2EFEA] p-6">
+      <div className="w-full max-w-[440px] rounded-[24px] border border-[#2A2A2F] bg-[#121214] p-9">
+        <div className="mb-8">
+          <VeritasLockup size={34} />
         </div>
 
+        <span className="v-mono">Create account</span>
+        <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.035em]">Start verifying</h1>
+        <p className="mt-1.5 text-[14px] text-[#9A978F]">
+          Analyse audio, video and lip-sync authenticity.
+        </p>
+
         {error && (
-          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+          <div className="mt-5 rounded-[14px] border border-[#FF4F1F]/40 bg-[#FF4F1F]/10 px-4 py-3 text-[13px] text-[#FF4F1F]">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Full Name</label>
-            <div className="relative">
-              <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                required
-                minLength={2}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jane Doe"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/15 transition"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Email Address</label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="jane@organization.com"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/15 transition"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Password (minimum 8 characters)
+        <form onSubmit={handleSubmit} className="mt-6 space-y-3">
+          <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] px-[18px] py-[13px] focus-within:border-[#9A978F]">
+            <label className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] mb-1">
+              Full name
             </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/15 transition"
-              />
-            </div>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Aaditya Kalmekh"
+              className="w-full bg-transparent text-[15px] text-[#F2EFEA] outline-none placeholder:text-[#625F5A]"
+            />
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-xl bg-gradient-to-r from-teal-600 to-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm hover:from-teal-700 hover:to-blue-700 disabled:opacity-50 transition"
-          >
-            {submitting ? "Creating account..." : "Create Account"}
+          <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] px-[18px] py-[13px] focus-within:border-[#9A978F]">
+            <label className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] mb-1">
+              Email
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full bg-transparent text-[15px] text-[#F2EFEA] outline-none placeholder:text-[#625F5A]"
+            />
+          </div>
+
+          <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] px-[18px] py-[13px] focus-within:border-[#9A978F]">
+            <label className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] mb-1">
+              Password (min 8 chars)
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full bg-transparent text-[15px] text-[#F2EFEA] outline-none placeholder:text-[#625F5A]"
+            />
+          </div>
+
+          <button type="submit" disabled={submitting} className="v-btn w-full mt-2">
+            {submitting ? "Creating account..." : "Create account"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-slate-500">
-          Already have an account?{" "}
-          <Link to="/login" className="font-semibold text-teal-600 hover:text-teal-700 hover:underline">
+        <p className="mt-6 text-center text-[13px] text-[#9A978F]">
+          Already registered?{" "}
+          <Link to="/login" className="text-[#F2EFEA] font-medium hover:text-[#FF4F1F] transition">
             Sign in
           </Link>
         </p>

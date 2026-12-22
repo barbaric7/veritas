@@ -7,6 +7,7 @@ import { RegisterPage } from "./pages/RegisterPage";
 import { AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
 import { AnalyzePage } from "./pages/user/AnalyzePage";
 import { HistoryPage } from "./pages/user/HistoryPage";
+import { OverviewPage } from "./pages/user/OverviewPage";
 
 function ProtectedRoute({
   children,
@@ -17,10 +18,14 @@ function ProtectedRoute({
 }) {
   const { user, loading } = useAuth();
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-slate-400">Loading...</div>;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0B0B0C] font-mono text-xs uppercase tracking-widest text-[#9A978F]">
+        Loading Veritas…
+      </div>
+    );
   }
   if (!user) return <Navigate to="/login" replace />;
-  if (adminOnly && user.role !== "admin") return <Navigate to="/analyze" replace />;
+  if (adminOnly && user.role !== "admin") return <Navigate to="/overview" replace />;
   return <Layout>{children}</Layout>;
 }
 
@@ -28,7 +33,7 @@ function DefaultRedirect() {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === "admin" ? "/admin" : "/analyze"} replace />;
+  return <Navigate to={user.role === "admin" ? "/admin" : "/overview"} replace />;
 }
 
 export function App() {
@@ -39,13 +44,38 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route
-            path="/analyze"
+            path="/overview"
             element={
               <ProtectedRoute>
-                <AnalyzePage />
+                <OverviewPage />
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/audio"
+            element={
+              <ProtectedRoute>
+                <AnalyzePage fixedMode="audio" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/video"
+            element={
+              <ProtectedRoute>
+                <AnalyzePage fixedMode="video" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/combined"
+            element={
+              <ProtectedRoute>
+                <AnalyzePage fixedMode="multimodal" />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/analyze" element={<Navigate to="/audio" replace />} />
           <Route
             path="/history"
             element={

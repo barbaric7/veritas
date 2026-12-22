@@ -1,98 +1,127 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  CheckCircle2,
-  Clock,
-  Cpu,
-  FileAudio,
-  FileVideo,
-  Info,
-  Layers,
-  Loader2,
-  Mic,
-  Square,
-  UploadCloud,
-} from "lucide-react";
+import { Mic, Square } from "lucide-react";
 import { api, extractApiError } from "../../api/client";
-import { VerdictBadge } from "../../components/VerdictBadge";
+import { AudioForensicsPanel } from "../../components/AudioForensicsPanel";
 import type { AnalysisJobDetail, AnalysisJobSummary, DetectionMode } from "../../types";
 
-const MODE_OPTIONS: {
-  id: DetectionMode;
-  label: string;
-  desc: string;
-  stages: string[];
-  accept: string;
-  icon: typeof FileAudio;
-}[] = [
+const CONFIG: Record<
+  DetectionMode,
   {
-    id: "audio",
-    label: "Audio Detection",
-    desc: "Detect AI voice cloning, TTS, and spliced segments",
-    stages: ["16kHz VAD", "Spectral Check", "Wav2Vec2"],
+    acceptLabel: string;
+    accept: string;
+    dropTitle: string;
+    dropHint: string;
+    emptySymbol: string;
+    steps: string[];
+    runLabel: string;
+  }
+> = {
+  audio: {
+    acceptLabel: "Audio · wav, mp3, m4a, flac, webm",
     accept: ".wav,.mp3,.m4a,.flac,.ogg,.webm",
-    icon: FileAudio,
+    dropTitle: "Drop an audio file here",
+    dropHint: "or click to choose one, or record live from your microphone.",
+    emptySymbol: "∿",
+    steps: [
+      "Quality gate · speech and noise",
+      "Spectral consistency",
+      "Pitch continuity",
+      "Splice detection",
+      "Model inference · hf_api / signal",
+    ],
+    runLabel: "Run analysis",
   },
-  {
-    id: "video",
-    label: "Video Detection",
-    desc: "Inspect face crops and spatial manipulation cues",
-    stages: ["Frame Sample", "Face ROI", "SigLIP"],
+  video: {
+    acceptLabel: "Video · mp4, mov, avi, mkv, webm",
     accept: ".mp4,.mov,.avi,.mkv,.webm",
-    icon: FileVideo,
+    dropTitle: "Drop a video here",
+    dropHint: "We sample key frames and track facial regions across them.",
+    emptySymbol: "▢",
+    steps: [
+      "Extract video frames",
+      "Track face and landmarks",
+      "Boundary blend screening",
+      "Frame classifier",
+      "Temporal flicker check",
+    ],
+    runLabel: "Run analysis",
   },
-  {
-    id: "multimodal",
-    label: "Combined Audio-Video",
-    desc: "Cross-check voice, face frames, and lip-sync timing",
-    stages: ["Audio", "Video", "SyncNet"],
+  multimodal: {
+    acceptLabel: "Combined · mp4, mov, avi, mkv, webm",
     accept: ".mp4,.mov,.avi,.mkv,.webm",
-    icon: Layers,
+    dropTitle: "Drop a video with audio",
+    dropHint: "Veritas separates audio and face tracks to verify lip-sync agreement.",
+    emptySymbol: "⇋",
+    steps: ["Audio branch", "Video branch", "Lip-sync agreement", "Fusion & verdict"],
+    runLabel: "Verify both",
   },
-];
+};
 
-function RiskGauge({ value, verdict }: { value: number; verdict?: string | null }) {
-  const pct = Math.round(value * 100);
-  const radius = 38;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (pct / 100) * circumference;
+function verdictTheme(job: AnalysisJobDetail): { label: string; color: string } {
+  if (job.status === "failed") return { label: "Failed", color: "#FF4F1F" };
+  if (job.status === "queued" || job.status === "processing") {
+    return { label: job.status === "processing" ? "Analysing" : "Queued", color: "#F2EFEA" };
+  }
+  if (job.verdict === "likely_authentic") return { label: "Authentic", color: "#C8F169" };
+  if (job.verdict === "likely_ai_generated") return { label: "Synthetic", color: "#FF4F1F" };
+  if (job.verdict === "likely_manipulated") return { label: "Manipulated", color: "#FF4F1F" };
+  return { label: "Inconclusive", color: "#F2EFEA" };
+}
 
-  const strokeColor =
-    verdict === "likely_authentic"
-      ? "#059669"
-      : verdict === "likely_ai_generated"
-      ? "#E11D48"
-      : verdict === "likely_manipulated"
-      ? "#D97706"
-      : "#64748B";
-
+function ScoreRing({
+  score,
+  color,
+  size = 132,
+}: {
+  score: number;
+  color: string;
+  size?: number;
+}) {
+  const radius = 54;
+  const circ = 2 * Math.PI * radius;
+  const offset = circ * (1 - Math.max(0, Math.min(1, score)));
   return (
-    <div className="relative flex h-24 w-24 items-center justify-center shrink-0">
-      <svg className="h-24 w-24 -rotate-90" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="8" />
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+        <circle cx="60" cy="60" r={radius} fill="none" stroke="#222226" strokeWidth="8" />
         <circle
-          cx="48"
-          cy="48"
+          cx="60"
+          cy="60"
           r={radius}
           fill="none"
-          stroke={strokeColor}
+          stroke={color}
           strokeWidth="8"
           strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
           className="transition-all duration-700"
         />
       </svg>
-      <div className="absolute text-center">
-        <span className="font-display text-lg font-bold tabular-nums text-slate-900">{pct}%</span>
-        <span className="block font-mono text-[9px] uppercase text-slate-500">Risk</span>
+      <div className="absolute inset-0 flex items-center justify-center font-semibold tracking-[-0.04em] tabular-nums" style={{ fontSize: Math.round(size * 0.3), color: size < 120 ? "#0B0B0C" : "#F2EFEA" }}>
+        {Math.round(score * 100)}
+        <span className="text-[14px] text-[#9A978F] ml-0.5 mt-2 font-medium">%</span>
       </div>
     </div>
   );
 }
 
-export function AnalyzePage() {
-  const [mode, setMode] = useState<DetectionMode>("audio");
+function previewBars(seedName: string): number[] {
+  let h = 7;
+  for (let i = 0; i < seedName.length; i++) h = (h * 31 + seedName.charCodeAt(i)) >>> 0;
+  let s = h % 2147483647 || 3;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  return Array.from({ length: 76 }, (_, i) => {
+    const env = Math.exp(-Math.pow((i - 38) / 30, 2));
+    return Math.round(8 + (rnd() * 0.7 + 0.3) * env * 112 + rnd() * 10);
+  });
+}
+
+export function AnalyzePage({ fixedMode }: { fixedMode?: DetectionMode }) {
+  const mode: DetectionMode = fixedMode || "audio";
+  const cfg = CONFIG[mode];
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [activeJob, setActiveJob] = useState<AnalysisJobDetail | null>(null);
@@ -101,6 +130,14 @@ export function AnalyzePage() {
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  // Reset cleanly when switching between /audio, /video, /combined
+  useEffect(() => {
+    setSelectedFile(null);
+    setActiveJob(null);
+    setError("");
+    setRecording(false);
+  }, [mode]);
 
   const previewUrl = useMemo(() => {
     if (!selectedFile) return null;
@@ -131,7 +168,7 @@ export function AnalyzePage() {
       } catch {
         clearInterval(timer);
       }
-    }, 1200);
+    }, 1000);
     return () => clearInterval(timer);
   }, [activeJob]);
 
@@ -165,8 +202,7 @@ export function AnalyzePage() {
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSubmit() {
     if (!selectedFile) return;
     setError("");
     setSubmitting(true);
@@ -187,298 +223,388 @@ export function AnalyzePage() {
     }
   }
 
-  const currentMode = MODE_OPTIONS.find((m) => m.id === mode)!;
+  const fakeBars = useMemo(
+    () => (selectedFile ? previewBars(selectedFile.name) : []),
+    [selectedFile]
+  );
+
+  const isRunning =
+    submitting || Boolean(activeJob && ["queued", "processing"].includes(activeJob.status));
+  const isFinished = Boolean(
+    activeJob && ["completed", "inconclusive", "failed"].includes(activeJob.status)
+  );
+
+  const stepState = (idx: number) => {
+    if (!activeJob && !submitting) return "idle";
+    if (isFinished && activeJob?.status !== "failed") return "done";
+    if (activeJob?.status === "failed") return idx === 0 ? "fail" : "idle";
+    if (isRunning) return idx === 1 ? "act" : idx < 1 ? "done" : "idle";
+    return "idle";
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Mode Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {MODE_OPTIONS.map((opt) => {
-          const Icon = opt.icon;
-          const active = mode === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => {
-                setMode(opt.id);
-                setSelectedFile(null);
-                setError("");
+    <div className="space-y-4">
+      <div className={`grid gap-4 items-start ${mode === "multimodal" ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-[1.08fr_1fr]"}`}>
+        {/* Left: Dropzone + Preview + Controls */}
+        <div className="space-y-4">
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const f = e.dataTransfer.files?.[0];
+              if (f) {
+                setSelectedFile(f);
+                setActiveJob(null);
+              }
+            }}
+            className={`block rounded-[20px] border border-dashed p-8 cursor-pointer transition ${
+              dragOver
+                ? "border-[#F2EFEA] bg-[#19191C]"
+                : "border-[#3A3A40] bg-[#121214] hover:border-[#9A978F] hover:bg-[#19191C]"
+            }`}
+          >
+            <input
+              type="file"
+              accept={cfg.accept}
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  setSelectedFile(f);
+                  setActiveJob(null);
+                }
               }}
-              className={`group text-left rounded-2xl border p-5 transition-all ${
-                active
-                  ? "border-teal-500 bg-white shadow-[0_4px_20px_rgba(13,148,136,0.12)] ring-1 ring-teal-500/30"
-                  : "border-slate-200 bg-white/80 hover:border-slate-300 hover:bg-white"
-              }`}
-            >
-              <div className="flex items-center justify-between mb-3">
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                    active
-                      ? "bg-teal-600 text-white"
-                      : "bg-slate-100 text-slate-600 group-hover:bg-slate-200"
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                </div>
-                {active && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
-                    <CheckCircle2 className="w-3 h-3" /> Selected
-                  </span>
+            />
+            <span className="v-mono">{cfg.acceptLabel}</span>
+            <div className="text-[22px] font-semibold tracking-[-0.02em] mt-4 mb-1.5 text-[#F2EFEA] break-all">
+              {selectedFile ? selectedFile.name : cfg.dropTitle}
+            </div>
+            <div className="text-[14px] leading-[1.5] text-[#9A978F]">
+              {selectedFile
+                ? `${(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · ready`
+                : cfg.dropHint}
+            </div>
+          </label>
+
+          {/* Preview + Action Card */}
+          <div className="v-card p-6 space-y-5">
+            {mode === "audio" && (
+              <div className="h-[116px] flex items-center gap-[3px]">
+                {fakeBars.length > 0 ? (
+                  fakeBars.map((h, i) => (
+                    <i
+                      key={i}
+                      style={{ height: `${h}px` }}
+                      className={`flex-1 rounded-[3px] min-h-[4px] transition-colors ${
+                        isRunning ? "bg-[#FF4F1F]/70" : "bg-[#2A2A2F]"
+                      }`}
+                    />
+                  ))
+                ) : (
+                  <div className="w-full text-center font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A]">
+                    Select an audio track to preview waveform
+                  </div>
                 )}
               </div>
-              <div className="font-display text-sm font-bold text-slate-900">{opt.label}</div>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">{opt.desc}</p>
-              <div className="flex flex-wrap gap-1.5 mt-3">
-                {opt.stages.map((s) => (
-                  <span
-                    key={s}
-                    className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600"
-                  >
-                    {s}
-                  </span>
-                ))}
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Upload & Preview Card */}
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-5"
-      >
-        <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-6 py-10 cursor-pointer hover:border-teal-500 hover:bg-teal-50/30 transition">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-teal-50 text-teal-600 mb-3">
-            <UploadCloud className="w-6 h-6" />
-          </div>
-          <span className="font-display text-sm font-semibold text-slate-900">
-            {selectedFile ? selectedFile.name : `Drop or browse a file for ${currentMode.label}`}
-          </span>
-          <span className="font-mono text-xs text-slate-500 mt-1">
-            {selectedFile
-              ? `${(selectedFile.size / (1024 * 1024)).toFixed(2)} MB ready for analysis`
-              : `Supported: ${currentMode.accept}`}
-          </span>
-          <input
-            type="file"
-            accept={currentMode.accept}
-            className="hidden"
-            onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-          />
-        </label>
-
-        {previewUrl && selectedFile && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-slate-500 mb-2">
-              Local Media Preview
-            </p>
-            {mode === "audio" ? (
-              <audio src={previewUrl} controls className="w-full h-10" />
-            ) : (
-              <video src={previewUrl} controls className="w-full max-h-64 rounded-lg bg-black" />
             )}
-          </div>
-        )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {mode === "audio" ? (
-            <button
-              type="button"
-              onClick={toggleMicRecording}
-              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition ${
-                recording
-                  ? "border-rose-300 bg-rose-50 text-rose-700"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              {recording ? (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />
-                  <Square className="w-3.5 h-3.5" />
-                  Stop Recording ({String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:
-                  {String(recordSeconds % 60).padStart(2, "0")})
-                </>
-              ) : (
-                <>
-                  <Mic className="w-4 h-4 text-teal-600" />
-                  Record Voice Sample
-                </>
-              )}
-            </button>
-          ) : (
-            <div className="text-xs text-slate-500">
-              Max upload size: 100 MB • Processed asynchronously
-            </div>
-          )}
+            {previewUrl && mode !== "audio" && (
+              <video
+                src={previewUrl}
+                controls
+                className="w-full max-h-[240px] rounded-[12px] bg-black border border-[#2A2A2F]"
+              />
+            )}
 
-          <button
-            type="submit"
-            disabled={!selectedFile || submitting}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:from-teal-700 hover:to-blue-700 disabled:opacity-50 transition"
-          >
-            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            {submitting ? "Submitting Job..." : "Run Multi-Stage Detection"}
-          </button>
-        </div>
-
-        {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
-            {error}
-          </div>
-        )}
-      </form>
-
-      {/* Forensic Result Panel */}
-      {activeJob && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_4px_24px_rgba(15,23,42,0.05)] space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-5">
-            <div className="flex items-center gap-5">
-              {activeJob.fake_probability != null ? (
-                <RiskGauge value={activeJob.fake_probability} verdict={activeJob.verdict} />
-              ) : (
-                <div className="flex h-24 w-24 items-center justify-center rounded-full border-4 border-slate-100">
-                  <Loader2 className="w-6 h-6 animate-spin text-teal-600" />
-                </div>
-              )}
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h3 className="font-display text-lg font-bold text-slate-900">
-                    {activeJob.original_filename}
-                  </h3>
-                  <VerdictBadge verdict={activeJob.verdict} size="lg" />
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1 font-mono uppercase">
-                    <Cpu className="w-3.5 h-3.5 text-slate-400" />
-                    {activeJob.mode}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    {activeJob.processing_time_ms != null
-                      ? `${activeJob.processing_time_ms} ms`
-                      : activeJob.status}
-                  </span>
-                  {activeJob.confidence_score != null && (
-                    <span className="font-mono tabular-nums">
-                      Confidence: {(activeJob.confidence_score * 100).toFixed(1)}%
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Modality Breakdown */}
-          {(activeJob.audio_score != null ||
-            activeJob.video_score != null ||
-            activeJob.sync_score != null) && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                { label: "Audio Pipeline", value: activeJob.audio_score, color: "bg-teal-600" },
-                { label: "Video Pipeline", value: activeJob.video_score, color: "bg-blue-600" },
-                { label: "Lip-Sync Alignment", value: activeJob.sync_score, color: "bg-amber-500" },
-              ]
-                .filter((m) => m.value != null)
-                .map((m) => {
-                  const pct = Math.round((m.value || 0) * 100);
-                  return (
-                    <div key={m.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-2">
-                        <span>{m.label}</span>
-                        <span className="font-mono tabular-nums">{pct}% risk</span>
-                      </div>
-                      <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${m.color} transition-all duration-500`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-
-          {/* Explainable Findings */}
-          {activeJob.summary_reasons_json.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-              <h4 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2.5">
-                Explainable Stage Findings
-              </h4>
-              <ul className="space-y-1.5 text-sm text-slate-700">
-                {activeJob.summary_reasons_json.map((reason, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-teal-500 shrink-0" />
-                    <span>{reason}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Segment Timeline */}
-          {activeJob.segments.length > 0 && (
-            <div>
-              <h4 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2.5">
-                Segment-Level Risk Timeline
-              </h4>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100 mb-3 border border-slate-200">
-                {activeJob.segments.map((seg) => {
-                  const segColor =
-                    seg.label === "suspicious"
-                      ? "bg-rose-500"
-                      : seg.label === "inconclusive"
-                      ? "bg-amber-400"
-                      : "bg-emerald-500";
-                  return (
-                    <div
-                      key={seg.id}
-                      style={{ flex: Math.max(1, seg.end_sec - seg.start_sec) }}
-                      title={`${seg.start_sec.toFixed(1)}s–${seg.end_sec.toFixed(1)}s: ${(
-                        seg.fake_score * 100
-                      ).toFixed(1)}%`}
-                      className={`${segColor} border-r border-white/60 last:border-r-0`}
-                    />
-                  );
-                })}
-              </div>
-
-              <div className="space-y-2">
-                {activeJob.segments.map((seg) => (
-                  <div
-                    key={seg.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="v-mono">
+                {selectedFile
+                  ? `${selectedFile.name.slice(0, 28)}${selectedFile.name.length > 28 ? "…" : ""}`
+                  : "No file selected"}
+              </span>
+              <div className="flex items-center gap-2.5">
+                {mode === "audio" && (
+                  <button
+                    type="button"
+                    onClick={toggleMicRecording}
+                    className={`v-btn v-btn-ghost v-btn-sm ${
+                      recording ? "!border-[#FF4F1F] !text-[#FF4F1F]" : ""
+                    }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-700">
-                        {seg.modality}
-                      </span>
-                      <span className="font-mono font-semibold text-teal-700 tabular-nums">
-                        {seg.start_sec.toFixed(1)}s – {seg.end_sec.toFixed(1)}s
-                      </span>
-                    </div>
-                    <span className="text-slate-600 flex-1">{seg.reason}</span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">
-                      {(seg.fake_score * 100).toFixed(1)}% • {seg.label}
+                    {recording ? (
+                      <>
+                        <Square className="w-3.5 h-3.5" />
+                        Stop ({String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:
+                        {String(recordSeconds % 60).padStart(2, "0")})
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3.5 h-3.5" />
+                        Record mic
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  disabled={!selectedFile || isRunning}
+                  className="v-btn v-btn-sm"
+                >
+                  {isRunning ? "Analysing…" : cfg.runLabel}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-[12px] border border-[#FF4F1F]/40 bg-[#FF4F1F]/10 px-3.5 py-2.5 text-[13px] text-[#FF4F1F]">
+                {error}
+              </div>
+            )}
+
+            {/* Step Tracker */}
+            <ul className="space-y-3 pt-1">
+              {cfg.steps.map((label, idx) => {
+                const st = stepState(idx);
+                return (
+                  <li
+                    key={label}
+                    className={`flex items-center gap-3 text-[14.5px] ${
+                      st === "done"
+                        ? "text-[#9A978F]"
+                        : st === "act"
+                        ? "text-[#F2EFEA]"
+                        : st === "fail"
+                        ? "text-[#FF4F1F]"
+                        : "text-[#625F5A]"
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full border flex items-center justify-center text-[11px] shrink-0 ${
+                        st === "done"
+                          ? "bg-[#F2EFEA] border-[#F2EFEA] text-[#0B0B0C]"
+                          : st === "act"
+                          ? "border-[#FF4F1F] bg-[#FF4F1F] v-pulse"
+                          : st === "fail"
+                          ? "border-[#FF4F1F] text-[#FF4F1F]"
+                          : "border-[#2A2A2F]"
+                      }`}
+                    >
+                      {st === "done" ? (
+                        "✓"
+                      ) : st === "fail" ? (
+                        "!"
+                      ) : st === "idle" ? (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#625F5A]" />
+                      ) : null}
                     </span>
+                    {label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+
+        {/* Right: Result / Empty State */}
+        <div className="v-card p-6 min-h-[480px]">
+          {!activeJob ? (
+            <div className="flex flex-col items-center justify-center text-center py-20 px-4">
+              <div className="text-[84px] font-bold tracking-[-0.06em] leading-none text-[#222226]">
+                {cfg.emptySymbol}
+              </div>
+              <p className="mt-4 text-[16px] text-[#9A978F]">
+                Your verdict and its evidence appear here.
+              </p>
+              <p className="v-mono mt-2.5">Nothing leaves this screen until you run it</p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {(() => {
+                const v = verdictTheme(activeJob);
+                return (
+                  <div className="flex flex-wrap items-center gap-5">
+                    {activeJob.fake_probability != null ? (
+                      <ScoreRing score={activeJob.fake_probability} color={v.color} />
+                    ) : (
+                      <div className="w-[132px] h-[132px] rounded-full border-4 border-[#222226] flex items-center justify-center font-mono text-[11px] uppercase text-[#9A978F]">
+                        {activeJob.status}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <span className="v-mono">Verdict</span>
+                      <div
+                        className="text-[34px] font-semibold tracking-[-0.04em] leading-none mt-2"
+                        style={{ color: v.color }}
+                      >
+                        {v.label}
+                      </div>
+                      <div className="v-mono mt-3">
+                        {activeJob.confidence_score != null
+                          ? `Confidence ${(activeJob.confidence_score * 100).toFixed(1)}%`
+                          : activeJob.status}
+                        {activeJob.processing_time_ms != null
+                          ? ` · ${(activeJob.processing_time_ms / 1000).toFixed(2)}s`
+                          : ""}
+                      </div>
+                    </div>
                   </div>
-                ))}
+                );
+              })()}
+
+              {/* Failed Job Explicit Error Reason */}
+              {activeJob.status === "failed" && activeJob.error_message && (
+                <div className="rounded-[14px] border border-[#FF4F1F]/40 bg-[#FF4F1F]/10 p-4 text-[13.5px] leading-relaxed text-[#F2EFEA]">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#FF4F1F] block mb-1.5">
+                    Pipeline Error
+                  </span>
+                  {activeJob.error_message}
+                </div>
+              )}
+
+              {/* Multimodal Branch Cards */}
+              {mode === "multimodal" && activeJob.status !== "failed" && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[#2A2A2F]">
+                    {[
+                      ["Audio branch", activeJob.audio_score],
+                      ["Video branch", activeJob.video_score],
+                      ["Lip-sync check", activeJob.sync_score],
+                    ].map(([label, val]) => {
+                      const num = typeof val === "number" ? val : null;
+                      const color =
+                        num == null
+                          ? "#9A978F"
+                          : num >= 0.7
+                          ? "#FF4F1F"
+                          : num >= 0.4
+                          ? "#F2EFEA"
+                          : "#C8F169";
+                      return (
+                        <div key={String(label)}>
+                          <span className="v-mono">{label}</span>
+                          <div
+                            className="text-[24px] font-semibold tracking-[-0.03em] mt-2"
+                            style={{ color }}
+                          >
+                            {num != null ? `${Math.round(num * 100)}%` : "—"}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {activeJob.fake_probability != null && (
+                    <div className="rounded-[20px] bg-[#F2EFEA] text-[#0B0B0C] p-6 grid grid-cols-[auto_1fr] gap-5 items-center">
+                      <ScoreRing
+                        score={activeJob.fake_probability}
+                        color={verdictTheme(activeJob).color}
+                        size={104}
+                      />
+                      <div>
+                        <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#6B6760]">
+                          Fused verdict
+                        </span>
+                        <div className="text-[28px] font-semibold tracking-[-0.04em] mt-1 mb-1.5">
+                          {verdictTheme(activeJob).label}
+                        </div>
+                        <p className="text-[14px] leading-[1.5] text-[#4B4843]">
+                          Combined weighted assessment across audio, face frames and lip-sync timing.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Phase 2 Interactive Audio Waveform & Telemetry */}
+              {(activeJob.mode === "audio" || Boolean(activeJob.technical_indicators_json?.audio)) &&
+                activeJob.status !== "failed" && (
+                  <AudioForensicsPanel
+                    job={activeJob}
+                    localAudioUrl={mode === "audio" ? previewUrl : null}
+                  />
+                )}
+
+              {/* Plain-Language Findings */}
+              {activeJob.summary_reasons_json.length > 0 && (
+                <div className="space-y-2 border-t border-[#2A2A2F] pt-4">
+                  <span className="v-mono">Evidence & findings</span>
+                  <ul className="space-y-2 text-[14.5px] leading-[1.55] text-[#9A978F]">
+                    {activeJob.summary_reasons_json.map((r, i) => (
+                      <li key={i} className="flex gap-2.5">
+                        <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#FF4F1F] shrink-0" />
+                        <span>{r}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Segments */}
+              {activeJob.segments.length > 0 && (
+                <div className="space-y-2.5 border-t border-[#2A2A2F] pt-4">
+                  <span className="v-mono">Segment breakdown</span>
+                  <div className="space-y-2">
+                    {activeJob.segments.map((seg) => {
+                      const pct = Math.round(seg.fake_score * 100);
+                      const isBad = seg.label === "suspicious";
+                      return (
+                        <div key={seg.id} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[13px]">
+                            <span className="font-mono text-[#F2EFEA] tabular-nums">
+                              [{seg.modality}] {seg.start_sec.toFixed(1)}s–{seg.end_sec.toFixed(1)}s
+                            </span>
+                            <span
+                              className="font-mono tabular-nums"
+                              style={{ color: isBad ? "#FF4F1F" : "#9A978F" }}
+                            >
+                              {pct}% · {seg.label}
+                            </span>
+                          </div>
+                          <div className="v-bar">
+                            <i
+                              className={isBad ? "bg-[#FF4F1F]" : seg.label === "normal" ? "bg-[#C8F169]" : "bg-[#F2EFEA]"}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-[#2A2A2F] flex flex-wrap items-center justify-between gap-3">
+                <span className="v-mono">Probability assessment · not absolute proof</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await api.get(`/analyses/${activeJob.id}/report`, {
+                      responseType: "blob",
+                    });
+                    const url = URL.createObjectURL(res.data);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `veritas-${activeJob.original_filename}.pdf`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="v-btn v-btn-ghost v-btn-sm"
+                >
+                  Download PDF report
+                </button>
               </div>
             </div>
           )}
-
-          <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
-            <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-            <span>
-              This result is an AI-assisted probability assessment based on pretrained forensic models and
-              should not be treated as absolute proof of authenticity or manipulation.
-            </span>
-          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

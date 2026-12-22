@@ -1,5 +1,8 @@
+import io
+import math
 from pathlib import Path
-import tempfile
+import struct
+import wave
 
 import pytest
 from fastapi.testclient import TestClient
@@ -72,6 +75,21 @@ def test_health_and_seeded_logins(client: TestClient):
     assert monitoring.json()["total_jobs"] == 0
 
 
+def _make_sample_wav_bytes(duration_sec: float = 2.5, sr: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    n_samples = int(duration_sec * sr)
+    frames = [
+        max(-32768, min(32767, int(0.5 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 2.5 * (i / sr))) * math.sin(2.0 * math.pi * 220.0 * (i / sr)) * 32767)))
+        for i in range(n_samples)
+    ]
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack(f"<{len(frames)}h", *frames))
+    return buf.getvalue()
+
+
 def test_audio_upload_and_history_flow(client: TestClient):
     reg = client.post(
         "/api/auth/register",
@@ -85,7 +103,7 @@ def test_audio_upload_and_history_flow(client: TestClient):
         "/api/analyses",
         headers=headers,
         data={"mode": "audio"},
-        files={"file": ("sample.wav", b"RIFF0000WAVEfmt ", "audio/wav")},
+        files={"file": ("sample.wav", _make_sample_wav_bytes(), "audio/wav")},
     )
     assert upload.status_code == 202
     job_id = upload.json()["id"]
@@ -101,6 +119,10 @@ def test_audio_upload_and_history_flow(client: TestClient):
         "inconclusive",
     }
     assert len(body["segments"]) >= 1
+    assert len(body["technical_indicators_json"]["audio"]["waveform_peaks"]) > 0
+
+    media_res = client.get(f"/api/analyses/{job_id}/media", headers=headers)
+    assert media_res.status_code == 200
 
     history = client.get("/api/analyses", headers=headers)
     assert history.status_code == 200

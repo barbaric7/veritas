@@ -29,6 +29,7 @@ class AnalysisJobSummary(BaseModel):
     file_size_bytes: int
     duration_seconds: Optional[float] = None
     processing_time_ms: Optional[int] = None
+    error_message: Optional[str] = None
     created_at: datetime
     completed_at: Optional[datetime] = None
 
@@ -43,6 +44,5 @@ class AnalysisJobDetail(AnalysisJobSummary):
     summary_reasons_json: list[str]
     technical_indicators_json: dict[str, Any]
     model_versions_json: dict[str, Any]
-    error_message: Optional[str] = None
     file_deleted_at: Optional[datetime] = None
     segments: list[AnalysisSegmentOut] = []

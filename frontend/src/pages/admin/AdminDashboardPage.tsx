@@ -1,40 +1,68 @@
 import { useEffect, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Cpu,
-  HardDrive,
-  Shield,
-  Users,
-} from "lucide-react";
 import { api } from "../../api/client";
-import type { AuditLog, ModelConfig, MonitoringOverview, StorageStatus, User } from "../../types";
+import { LiveWaveformCanvas } from "../../components/LiveWaveformCanvas";
+import { VerdictBadge } from "../../components/VerdictBadge";
+import type {
+  AnalysisJobSummary,
+  AuditLog,
+  ModelConfig,
+  MonitoringOverview,
+  StorageStatus,
+  User,
+} from "../../types";
 
-type AdminTab = "models" | "users" | "security";
+type AdminTab = "users" | "models" | "jobs" | "storage" | "audit";
+
+const PROVIDER_META: Record<
+  ModelConfig["provider"],
+  { title: string; desc: string; vram: string }
+> = {
+  hf_api: {
+    title: "Hugging Face API",
+    desc: "Hosted pretrained inference via HF Router. Zero local GPU memory.",
+    vram: "0 GB VRAM",
+  },
+  local_gpu: {
+    title: "Local RTX 3050",
+    desc: "Sequential FP16 inference with CUDA cache release between stages.",
+    vram: "≤ 3.1 GB VRAM",
+  },
+  heuristic: {
+    title: "Signal engine",
+    desc: "Acoustic, spectral, and spatial frame screening on CPU.",
+    vram: "CPU only",
+  },
+};
 
 export function AdminDashboardPage() {
-  const [tab, setTab] = useState<AdminTab>("models");
+  const [tab, setTab] = useState<AdminTab>("users");
   const [monitoring, setMonitoring] = useState<MonitoringOverview | null>(null);
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [allJobs, setAllJobs] = useState<AnalysisJobSummary[]>([]);
   const [storage, setStorage] = useState<StorageStatus | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [retentionInput, setRetentionInput] = useState<number>(30);
-  const [message, setMessage] = useState("");
+  const [toast, setToast] = useState<string>("");
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2400);
+  }
 
   async function loadAll() {
-    const [mRes, modRes, uRes, sRes, aRes] = await Promise.all([
+    const [mRes, modRes, uRes, jRes, sRes, aRes] = await Promise.all([
       api.get<MonitoringOverview>("/admin/monitoring"),
       api.get<ModelConfig[]>("/admin/models"),
       api.get<User[]>("/admin/users"),
+      api.get<AnalysisJobSummary[]>("/admin/analyses?limit=40"),
       api.get<StorageStatus>("/admin/storage"),
       api.get<AuditLog[]>("/admin/audit-logs?limit=30"),
     ]);
     setMonitoring(mRes.data);
     setModels(modRes.data);
     setUsers(uRes.data);
+    setAllJobs(jRes.data);
     setStorage(sRes.data);
     setRetentionInput(sRes.data.retention_days);
     setAuditLogs(aRes.data);
@@ -46,285 +74,377 @@ export function AdminDashboardPage() {
 
   async function updateProvider(model: ModelConfig, provider: ModelConfig["provider"]) {
     await api.patch(`/admin/models/${model.id}`, { provider });
-    setMessage(`Updated ${model.name} provider to ${provider}`);
-    await loadAll();
-  }
-
-  async function toggleModelActive(model: ModelConfig) {
-    await api.patch(`/admin/models/${model.id}`, { is_active: !model.is_active });
-    setMessage(`${model.name} is now ${!model.is_active ? "active" : "paused"}`);
+    showToast(`${model.modality} provider set to ${provider}`);
     await loadAll();
   }
 
   async function toggleUserActive(u: User) {
     await api.patch(`/admin/users/${u.id}`, { is_active: !u.is_active });
-    setMessage(`Updated account status for ${u.email}`);
+    showToast(`${u.full_name} ${u.is_active ? "suspended" : "reactivated"}`);
     await loadAll();
   }
 
   async function saveRetention() {
     await api.put("/admin/storage/retention", { retention_days: retentionInput });
-    setMessage(`Retention policy set to ${retentionInput} days`);
+    showToast(`Retention updated to ${retentionInput} days`);
     await loadAll();
   }
 
   async function runCleanup() {
     const res = await api.post<{ purged_files: number }>("/admin/storage/cleanup");
-    setMessage(`Cleanup purged ${res.data.purged_files} expired files.`);
+    showToast(`Removed ${res.data.purged_files} expired files`);
     await loadAll();
   }
 
-  const statCards = monitoring
-    ? [
-        {
-          label: "Total Analyses",
-          value: monitoring.total_jobs,
-          icon: Activity,
-          tone: "text-teal-600 bg-teal-50",
-        },
-        {
-          label: "Inconclusive Jobs",
-          value: monitoring.by_status.inconclusive || 0,
-          icon: AlertTriangle,
-          tone: "text-amber-600 bg-amber-50",
-        },
-        {
-          label: "Failed Jobs",
-          value: monitoring.by_status.failed || 0,
-          icon: Shield,
-          tone: "text-rose-600 bg-rose-50",
-        },
-        {
-          label: "Avg Latency",
-          value:
-            monitoring.avg_processing_time_ms != null
-              ? `${Math.round(monitoring.avg_processing_time_ms)} ms`
-              : "—",
-          icon: Clock,
-          tone: "text-blue-600 bg-blue-50",
-        },
-      ]
-    : [];
+  const activeUsers = users.filter((u) => u.is_active).length;
+  const activeModels = models.filter((m) => m.is_active).length;
+  const failedOrInc =
+    (monitoring?.by_status.failed || 0) + (monitoring?.by_status.inconclusive || 0);
 
   return (
-    <div className="space-y-6">
-      {message && (
-        <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-semibold text-teal-800">
-          <CheckCircle2 className="w-4 h-4 text-teal-600" />
-          {message}
+    <div className="space-y-5">
+      {/* Admin Hero Card */}
+      <section className="rounded-[24px] border border-[#2A2A2F] bg-[#121214] p-7 lg:p-10 grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-8 items-stretch overflow-hidden">
+        <div className="relative flex flex-col justify-between min-h-[260px]">
+          <div className="relative z-10">
+            <span className="v-mono">Administrator console</span>
+            <h2 className="mt-4 text-[44px] lg:text-[72px] font-bold tracking-[-0.05em] leading-[0.92]">
+              Keep the system <span className="text-[#FF4F1F]">honest</span>.
+            </h2>
+            <p className="mt-5 max-w-[420px] text-[16px] leading-[1.55] text-[#9A978F]">
+              Manage people, choose which models judge each file, and see every change that matters.
+            </p>
+          </div>
+          <LiveWaveformCanvas
+            bars={72}
+            mode="bottom"
+            className="pointer-events-none absolute -left-10 -right-10 -bottom-9 w-[calc(100%+80px)] h-[110px]"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 content-end">
+          <div className="rounded-[20px] border border-[#2A2A2F] bg-[#0B0B0C] p-5">
+            <span className="v-mono">Active users</span>
+            <div className="text-[44px] font-semibold tracking-[-0.05em] leading-none mt-3 tabular-nums">
+              {activeUsers}
+              <span className="text-[18px] text-[#9A978F] tracking-normal ml-1">
+                /{users.length}
+              </span>
+            </div>
+            <div className="text-[13px] text-[#9A978F] mt-2">
+              {users.length - activeUsers} suspended
+            </div>
+          </div>
+
+          <div className="rounded-[20px] border border-[#2A2A2F] bg-[#0B0B0C] p-5">
+            <span className="v-mono">Models online</span>
+            <div className="text-[44px] font-semibold tracking-[-0.05em] leading-none mt-3 tabular-nums">
+              {activeModels}
+              <span className="text-[18px] text-[#9A978F] tracking-normal ml-1">
+                /{models.length}
+              </span>
+            </div>
+            <div className="text-[13px] text-[#9A978F] mt-2">Audio · video · sync</div>
+          </div>
+
+          <div className="rounded-[20px] border border-[#2A2A2F] bg-[#0B0B0C] p-5">
+            <span className="v-mono">Total jobs</span>
+            <div className="text-[44px] font-semibold tracking-[-0.05em] leading-none mt-3 tabular-nums">
+              {monitoring?.total_jobs || 0}
+            </div>
+            <div className="text-[13px] text-[#9A978F] mt-2">
+              {monitoring?.avg_processing_time_ms != null
+                ? `${Math.round(monitoring.avg_processing_time_ms)} ms avg`
+                : "No runs yet"}
+            </div>
+          </div>
+
+          <div className="rounded-[20px] border border-[#2A2A2F] bg-[#0B0B0C] p-5">
+            <span className="v-mono">Flagged queue</span>
+            <div className="text-[44px] font-semibold tracking-[-0.05em] leading-none mt-3 tabular-nums text-[#FF4F1F]">
+              {failedOrInc}
+            </div>
+            <div className="text-[13px] text-[#9A978F] mt-2">Failed & inconclusive</div>
+          </div>
+        </div>
+      </section>
+
+      {/* Pill Subtabs */}
+      <div className="inline-flex flex-wrap gap-1 rounded-full bg-[#19191C] p-1">
+        {(
+          [
+            ["users", "User management"],
+            ["models", "Models & versions"],
+            ["jobs", "Job monitoring"],
+            ["storage", "Storage & retention"],
+            ["audit", "Security audit"],
+          ] as [AdminTab, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={`h-[38px] px-[18px] rounded-full text-[14px] transition whitespace-nowrap ${
+              tab === id
+                ? "bg-[#F2EFEA] text-[#0B0B0C] font-semibold"
+                : "text-[#9A978F] hover:text-[#F2EFEA]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Users Tab */}
+      {tab === "users" && (
+        <div className="v-card p-6 overflow-x-auto">
+          <span className="v-mono block mb-4">
+            {users.length} accounts · {users.filter((u) => u.role === "admin").length} administrators
+          </span>
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Name
+                </th>
+                <th className="hidden sm:table-cell font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Email
+                </th>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Role
+                </th>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Status
+                </th>
+                <th className="py-3 px-3 border-b border-[#2A2A2F]" />
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id} className="border-b border-[#2A2A2F] last:border-b-0">
+                  <td className="py-4 px-3 font-medium text-[15px]">{u.full_name}</td>
+                  <td className="hidden sm:table-cell py-4 px-3 text-[14px] text-[#9A978F]">
+                    {u.email}
+                  </td>
+                  <td className="py-4 px-3 capitalize text-[14px]">{u.role}</td>
+                  <td className="py-4 px-3">
+                    <span
+                      className={`inline-flex items-center gap-2 h-[26px] px-3 rounded-full text-[12px] font-medium border ${
+                        u.is_active
+                          ? "border-[#C8F169]/35 bg-[#C8F169]/10 text-[#C8F169]"
+                          : "border-[#FF4F1F]/40 bg-[#FF4F1F]/10 text-[#FF4F1F]"
+                      }`}
+                    >
+                      {u.is_active ? "Active" : "Suspended"}
+                    </span>
+                  </td>
+                  <td className="py-4 px-3 text-right">
+                    <button
+                      onClick={() => toggleUserActive(u)}
+                      className="h-8 px-3.5 rounded-full border border-[#2A2A2F] text-[13px] text-[#9A978F] hover:text-[#F2EFEA] hover:border-[#9A978F] transition"
+                    >
+                      {u.is_active ? "Suspend" : "Activate"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.label}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">{card.label}</span>
-                <span className={`rounded-lg p-2 ${card.tone}`}>
-                  <Icon className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="font-display text-2xl font-bold tabular-nums text-slate-900 mt-3">
-                {card.value}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Admin Sub-Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        {[
-          { id: "models" as const, label: "Model & Performance Registry", icon: Cpu },
-          { id: "users" as const, label: "User Access Management", icon: Users },
-          { id: "security" as const, label: "Storage & Audit Logs", icon: HardDrive },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                active
-                  ? "bg-slate-900 text-white shadow-xs"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Tab 1: Models */}
+      {/* Models Tab */}
       {tab === "models" && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
-          <div>
-            <h3 className="font-display text-base font-bold text-slate-900">
-              Pretrained Model Registry & Uncertainty Gates
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Switch seamlessly between zero-VRAM cloud API inference and FP16 local GPU stages.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 font-mono text-[11px] uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="py-3 pr-4">Model Name</th>
-                  <th className="py-3 pr-4">Modality</th>
-                  <th className="py-3 pr-4">Model ID</th>
-                  <th className="py-3 pr-4">Inconclusive Band</th>
-                  <th className="py-3 pr-4">Provider</th>
-                  <th className="py-3 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {models.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50/70">
-                    <td className="py-3.5 pr-4 font-semibold text-slate-900">{m.name}</td>
-                    <td className="py-3.5 pr-4 font-mono text-xs uppercase text-slate-600">
-                      {m.modality}
-                    </td>
-                    <td className="py-3.5 pr-4 font-mono text-xs text-teal-700">{m.model_id}</td>
-                    <td className="py-3.5 pr-4 font-mono text-xs tabular-nums text-slate-600">
-                      {(m.inconclusive_low * 100).toFixed(0)}% – {(m.inconclusive_high * 100).toFixed(0)}%
-                    </td>
-                    <td className="py-3.5 pr-4">
-                      <select
-                        value={m.provider}
-                        onChange={(e) => updateProvider(m, e.target.value as ModelConfig["provider"])}
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
-                      >
-                        <option value="hf_api">hf_api (Cloud API)</option>
-                        <option value="local_gpu">local_gpu (4GB FP16)</option>
-                        <option value="heuristic">heuristic (Fallback)</option>
-                      </select>
-                    </td>
-                    <td className="py-3.5 text-right">
-                      <button
-                        onClick={() => toggleModelActive(m)}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold border ${
-                          m.is_active
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-slate-100 text-slate-600 border-slate-200"
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {models.map((m) => (
+            <div key={m.id} className="space-y-3">
+              <div>
+                <span className="v-mono">{m.modality} provider</span>
+                <div className="text-[14px] text-[#F2EFEA] font-medium mt-1 truncate">
+                  {m.name}
+                </div>
+                <div className="font-mono text-[11px] text-[#625F5A] truncate">{m.model_id}</div>
+              </div>
+
+              {(["hf_api", "local_gpu", "heuristic"] as const).map((pid) => {
+                const selected = m.provider === pid;
+                const info = PROVIDER_META[pid];
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => updateProvider(m, pid)}
+                    className={`w-full text-left rounded-[18px] border p-5 space-y-3 bg-[#121214] transition ${
+                      selected ? "border-[#F2EFEA]" : "border-[#2A2A2F] hover:border-[#625F5A]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <b className="text-[17px] font-semibold">{info.title}</b>
+                      <span
+                        className={`w-[18px] h-[18px] rounded-full border-[1.5px] flex items-center justify-center ${
+                          selected ? "border-[#C8F169]" : "border-[#9A978F]"
                         }`}
                       >
-                        {m.is_active ? "Active" : "Paused"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                        {selected && <span className="w-2.5 h-2.5 rounded-full bg-[#C8F169]" />}
+                      </span>
+                    </div>
+                    <p className="text-[13.5px] leading-[1.5] text-[#9A978F]">{info.desc}</p>
+                    <div className="flex gap-4 font-mono text-[11px] text-[#625F5A]">
+                      <span>{pid}</span>
+                      <span>{info.vram}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       )}
 
-      {/* Tab 2: Users */}
-      {tab === "users" && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
-          <h3 className="font-display text-base font-bold text-slate-900">Registered Accounts</h3>
-          <div className="divide-y divide-slate-100">
-            {users.map((u) => (
-              <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">{u.full_name}</p>
-                  <p className="text-xs text-slate-500">
-                    {u.email} •{" "}
-                    <span className="font-mono uppercase text-slate-700">{u.role}</span>
-                  </p>
+      {/* Jobs Tab */}
+      {tab === "jobs" && (
+        <div className="v-card p-6 overflow-x-auto">
+          <div className="flex items-center justify-between mb-4">
+            <span className="v-mono">Recent queue ({allJobs.length})</span>
+            <button
+              onClick={() => {
+                loadAll();
+                showToast("Queue refreshed");
+              }}
+              className="h-8 px-3.5 rounded-full border border-[#2A2A2F] text-[13px] text-[#9A978F] hover:text-[#F2EFEA]"
+            >
+              Refresh
+            </button>
+          </div>
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Job
+                </th>
+                <th className="hidden sm:table-cell font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Kind
+                </th>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  State
+                </th>
+                <th className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#625F5A] font-normal text-left py-3 px-3 border-b border-[#2A2A2F]">
+                  Runtime
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {allJobs.map((j) => (
+                <tr key={j.id} className="border-b border-[#2A2A2F] last:border-b-0">
+                  <td className="py-3.5 px-3 font-medium text-[14.5px]">{j.original_filename}</td>
+                  <td className="hidden sm:table-cell py-3.5 px-3 capitalize text-[13.5px] text-[#9A978F]">
+                    {j.mode}
+                  </td>
+                  <td className="py-3.5 px-3">
+                    <VerdictBadge verdict={j.verdict} status={j.status} />
+                  </td>
+                  <td className="py-3.5 px-3 font-mono text-[12.5px] text-[#9A978F] tabular-nums">
+                    {j.processing_time_ms != null ? `${j.processing_time_ms} ms` : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Storage Tab */}
+      {tab === "storage" && (
+        <div className="v-card p-6 space-y-5 max-w-2xl">
+          <span className="v-mono">Storage & file retention</span>
+          {storage && (
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] p-4">
+                <span className="v-mono">Files</span>
+                <div className="text-[28px] font-semibold mt-2 tabular-nums">
+                  {storage.total_files}
                 </div>
-                <button
-                  onClick={() => toggleUserActive(u)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
-                    u.is_active
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                      : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+              </div>
+              <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] p-4">
+                <span className="v-mono">Disk used</span>
+                <div className="text-[28px] font-semibold mt-2 tabular-nums">
+                  {(storage.total_bytes / (1024 * 1024)).toFixed(1)}
+                  <span className="text-[14px] text-[#9A978F] ml-1">MB</span>
+                </div>
+              </div>
+              <div className="rounded-[14px] border border-[#2A2A2F] bg-[#0B0B0C] p-4">
+                <span className="v-mono">Retention</span>
+                <div className="text-[28px] font-semibold mt-2 tabular-nums">
+                  {storage.retention_days}
+                  <span className="text-[14px] text-[#9A978F] ml-1">d</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              value={retentionInput}
+              onChange={(e) => setRetentionInput(Number(e.target.value))}
+              className="w-28 h-10 rounded-full border border-[#2A2A2F] bg-[#0B0B0C] px-4 font-mono text-[14px] text-[#F2EFEA] outline-none focus:border-[#9A978F]"
+            />
+            <button onClick={saveRetention} className="v-btn v-btn-sm">
+              Save retention days
+            </button>
+            <button onClick={runCleanup} className="v-btn v-btn-ghost v-btn-sm">
+              Purge expired now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Audit Tab */}
+      {tab === "audit" && (
+        <div className="v-card p-6">
+          <span className="v-mono block mb-3">Recent events</span>
+          <ul className="divide-y divide-[#2A2A2F]">
+            {auditLogs.map((log) => (
+              <li
+                key={log.id}
+                className="grid grid-cols-[auto_1fr_auto] gap-4 py-3.5 items-center text-[14px]"
+              >
+                <span className="font-mono text-[11.5px] text-[#625F5A] tabular-nums">
+                  {new Date(log.created_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <span className="text-[#F2EFEA]">
+                  {log.action.replace(/_/g, " ")}
+                  <span className="text-[#9A978F]">
+                    {" "}
+                    · {log.resource_type}
+                    {log.resource_id ? ` (${log.resource_id.slice(0, 8)})` : ""}
+                  </span>
+                </span>
+                <span
+                  className={`inline-flex items-center h-[24px] px-2.5 rounded-full font-mono text-[10.5px] uppercase border ${
+                    log.action.includes("disabled") || log.action.includes("deleted")
+                      ? "border-[#FF4F1F]/40 text-[#FF4F1F] bg-[#FF4F1F]/10"
+                      : "border-[#2A2A2F] text-[#9A978F]"
                   }`}
                 >
-                  {u.is_active ? "Active" : "Disabled"}
-                </button>
-              </div>
+                  {log.action.includes("disabled") || log.action.includes("deleted")
+                    ? "Alert"
+                    : "Info"}
+                </span>
+              </li>
             ))}
-          </div>
-        </section>
+          </ul>
+        </div>
       )}
 
-      {/* Tab 3: Storage & Audit Logs */}
-      {tab === "security" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
-            <h3 className="font-display text-base font-bold text-slate-900">
-              Media Storage & Retention Policy
-            </h3>
-            {storage && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5">
-                  <span className="text-xs text-slate-500">Stored Files</span>
-                  <div className="font-display text-lg font-bold tabular-nums text-slate-900">
-                    {storage.total_files}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5">
-                  <span className="text-xs text-slate-500">Disk Usage</span>
-                  <div className="font-display text-lg font-bold tabular-nums text-slate-900">
-                    {(storage.total_bytes / (1024 * 1024)).toFixed(2)} MB
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                type="number"
-                min={1}
-                max={3650}
-                value={retentionInput}
-                onChange={(e) => setRetentionInput(Number(e.target.value))}
-                className="w-24 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono tabular-nums focus:border-teal-500 focus:outline-none"
-              />
-              <button
-                onClick={saveRetention}
-                className="rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 transition"
-              >
-                Save Days
-              </button>
-              <button
-                onClick={runCleanup}
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-              >
-                Purge Expired
-              </button>
-            </div>
-          </section>
-
-          <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
-            <h3 className="font-display text-base font-bold text-slate-900">Security Audit Trail</h3>
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {auditLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs"
-                >
-                  <span className="font-mono font-semibold text-teal-700">{log.action}</span>
-                  <span className="text-slate-600">
-                    {log.resource_type} {log.resource_id ? `• ${log.resource_id.slice(0, 8)}` : ""}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                    {new Date(log.created_at).toLocaleString()}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
+      {/* Toast */}
+      {toast && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-7 z-50 rounded-full bg-[#F2EFEA] text-[#0B0B0C] px-5 py-3 text-[14px] font-medium shadow-xl">
+          {toast}
         </div>
       )}
     </div>

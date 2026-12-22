@@ -19,7 +19,18 @@ def _classify_verdict(
     quality_insufficient: bool = False,
 ) -> tuple[str, str, float]:
     """Return (job_status, verdict, confidence_score)."""
-    if quality_insufficient or (low_thresh <= fake_prob <= high_thresh):
+    if quality_insufficient:
+        confidence = round(1.0 - abs(fake_prob - 0.5) * 2.0, 4)
+        return "inconclusive", "inconclusive", confidence
+
+    # Catch strong bimodal splicing even if the average lands inside the uncertainty band
+    if len(segment_scores) >= 2:
+        max_seg = max(segment_scores)
+        min_seg = min(segment_scores)
+        if max_seg >= 0.78 and min_seg <= 0.30 and (max_seg - min_seg) >= 0.45:
+            return "completed", "likely_manipulated", round(max_seg, 4)
+
+    if low_thresh <= fake_prob <= high_thresh:
         confidence = round(1.0 - abs(fake_prob - 0.5) * 2.0, 4)
         return "inconclusive", "inconclusive", confidence
 
@@ -66,14 +77,24 @@ def process_analysis_job(job_id: str, session_factory: Optional[Callable[[], Ses
             low = cfg.inconclusive_low if cfg else 0.40
             high = cfg.inconclusive_high if cfg else 0.60
 
-            res = router.analyze_audio(file_path, model_id=model_id, provider=provider)
+            res = router.analyze_audio(
+                file_path,
+                model_id=model_id,
+                provider=provider,
+                low_thresh=low,
+                high_thresh=high,
+            )
             job.audio_score = res.fake_probability
             job.duration_seconds = res.duration_seconds
             final_prob = res.fake_probability
             quality_insufficient = res.quality_insufficient
             reasons.extend(res.reasons)
             indicators["audio"] = res.indicators
-            versions["audio"] = {"model_id": res.model_id, "provider": res.provider_used, "version": cfg.version if cfg else "1.0.0"}
+            versions["audio"] = {
+                "model_id": res.model_id,
+                "provider": res.provider_used,
+                "version": cfg.version if cfg else "1.0.0",
+            }
             all_segments.extend(res.segments)
 
         elif job.mode == "video":
@@ -83,7 +104,13 @@ def process_analysis_job(job_id: str, session_factory: Optional[Callable[[], Ses
             low = cfg.inconclusive_low if cfg else 0.40
             high = cfg.inconclusive_high if cfg else 0.60
 
-            res = router.analyze_video(file_path, model_id=model_id, provider=provider)
+            res = router.analyze_video(
+                file_path,
+                model_id=model_id,
+                provider=provider,
+                low_thresh=low,
+                high_thresh=high,
+            )
             job.video_score = res.fake_probability
             job.duration_seconds = res.duration_seconds
             final_prob = res.fake_probability
@@ -98,15 +125,37 @@ def process_analysis_job(job_id: str, session_factory: Optional[Callable[[], Ses
             v_cfg = configs.get("video")
             s_cfg = configs.get("av_sync")
 
-            a_res = router.analyze_audio(
-                file_path,
-                model_id=a_cfg.model_id if a_cfg else "MelodyMachine/Deepfake-audio-detection-V2",
-                provider=a_cfg.provider if a_cfg else "heuristic",
-            )
+            a_low = a_cfg.inconclusive_low if a_cfg else 0.40
+            a_high = a_cfg.inconclusive_high if a_cfg else 0.60
+            try:
+                a_res = router.analyze_audio(
+                    file_path,
+                    model_id=a_cfg.model_id if a_cfg else "MelodyMachine/Deepfake-audio-detection-V2",
+                    provider=a_cfg.provider if a_cfg else "heuristic",
+                    low_thresh=a_low,
+                    high_thresh=a_high,
+                )
+            except Exception as audio_exc:
+                from ml.inference_router import ModalityInferenceResult
+
+                a_res = ModalityInferenceResult(
+                    fake_probability=0.5,
+                    provider_used="unavailable",
+                    model_id=a_cfg.model_id if a_cfg else "MelodyMachine/Deepfake-audio-detection-V2",
+                    segments=[],
+                    reasons=[f"Audio track extraction skipped: {audio_exc}"],
+                    indicators={"inference_backend": "unavailable", "error": str(audio_exc)},
+                    duration_seconds=0.0,
+                    quality_insufficient=False,
+                )
+            v_low = v_cfg.inconclusive_low if v_cfg else 0.40
+            v_high = v_cfg.inconclusive_high if v_cfg else 0.60
             v_res = router.analyze_video(
                 file_path,
                 model_id=v_cfg.model_id if v_cfg else "prithivMLmods/deepfake-detector-model-v1",
                 provider=v_cfg.provider if v_cfg else "heuristic",
+                low_thresh=v_low,
+                high_thresh=v_high,
             )
             s_res = router.analyze_av_sync(
                 file_path,

@@ -1,18 +1,39 @@
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.entities import AnalysisJob, User
+from app.models.entities import AnalysisJob, ModelConfig, User
 from app.schemas.analysis import AnalysisJobDetail, AnalysisJobSummary
 from app.services.audit import record_audit_log
+from app.services.pdf_report import build_analysis_pdf
 from app.services.storage import delete_stored_file, save_uploaded_file
 from app.workers.analysis_worker import process_analysis_job
 
 router = APIRouter(prefix="/api/analyses", tags=["Analyses"])
+
+
+@router.get("/providers/status")
+def get_provider_status(
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return active modality provider labels for UI status indicators."""
+    configs = db.scalars(select(ModelConfig).order_by(ModelConfig.modality)).all()
+    return [
+        {
+            "modality": c.modality,
+            "provider": c.provider,
+            "model_id": c.model_id,
+            "is_active": c.is_active,
+        }
+        for c in configs
+    ]
 
 
 @router.post("", response_model=AnalysisJobSummary, status_code=status.HTTP_202_ACCEPTED)
@@ -82,6 +103,50 @@ def get_analysis_detail(
     if job.user_id != current_user.id and current_user.role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return AnalysisJobDetail.model_validate(job)
+
+
+@router.get("/{job_id}/media")
+def stream_analysis_media(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Stream stored media file securely to authorized owner or admin for playback."""
+    job = db.get(AnalysisJob, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis job not found")
+    if job.user_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if job.file_deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Media file purged by retention policy")
+
+    media_path = Path(job.file_path)
+    if not media_path.exists() or not media_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file not found on storage")
+
+    return FileResponse(path=str(media_path), media_type=job.mime_type, filename=job.original_filename)
+
+
+@router.get("/{job_id}/report")
+def download_analysis_report(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = db.scalar(
+        select(AnalysisJob).options(selectinload(AnalysisJob.segments)).where(AnalysisJob.id == job_id)
+    )
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis job not found")
+    if job.user_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    pdf_bytes = build_analysis_pdf(job)
+    safe_name = Path(job.original_filename).stem.replace(" ", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="veritas-{safe_name}.pdf"'},
+    )
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)

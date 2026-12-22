@@ -34,6 +34,7 @@ export interface AnalysisJobSummary {
   file_size_bytes: number;
   duration_seconds?: number | null;
   processing_time_ms?: number | null;
+  error_message?: string | null;
   created_at: string;
   completed_at?: string | null;
 }
@@ -46,7 +47,6 @@ export interface AnalysisJobDetail extends AnalysisJobSummary {
   summary_reasons_json: string[];
   technical_indicators_json: Record<string, unknown>;
   model_versions_json: Record<string, unknown>;
-  error_message?: string | null;
   file_deleted_at?: string | null;
   segments: AnalysisSegment[];
 }

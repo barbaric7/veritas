@@ -1,23 +1,43 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "DM Sans", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --ink: #0b0b0c;
+  --s1: #121214;
+  --s2: #19191c;
+  --s3: #222226;
+  --line: #2a2a2f;
+  --bone: #f2efea;
+  --mute: #9a978f;
+  --dim: #625f5a;
+  --signal: #ff4f1f;
+  --lime: #c8f169;
 }
 
 @layer base {
+  html,
   body {
+    background-color: var(--ink);
+    color: var(--bone);
     font-family: var(--font-sans);
-    background-color: #f4f7fa;
-    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1,
+  h2,
+  h3,
+  h4 {
     font-family: var(--font-display);
   }
 
-  code, pre, .font-mono {
+  code,
+  pre,
+  .font-mono {
     font-family: var(--font-mono);
   }
 }
@@ -26,9 +46,119 @@
   font-variant-numeric: tabular-nums;
 }
 
-.forensic-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
-  background-size: 32px 32px;
+.v-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.v-card {
+  background: var(--s1);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+.v-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  background: var(--bone);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  transition: background 0.18s, color 0.18s, opacity 0.18s;
+}
+.v-btn:hover:not(:disabled) {
+  background: #ffffff;
+}
+.v-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.v-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--bone);
+}
+.v-btn-ghost:hover:not(:disabled) {
+  border-color: var(--mute);
+  background: var(--s2);
+}
+.v-btn-sm {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.v-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.v-bar {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--s3);
+  overflow: hidden;
+}
+.v-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@keyframes v-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.v-fade-in {
+  animation: v-in 0.3s ease;
+}
+
+@keyframes v-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.v-pulse {
+  animation: v-pulse 1s infinite;
+}
+
+/* Custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--ink);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--s3);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #35353c;
 }

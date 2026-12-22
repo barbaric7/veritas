@@ -42,3 +42,9 @@ App URL: `http://localhost:5173`
 cd backend
 pytest
 ```
+
+### 5. Phase 2 Audio Pipeline Modes
+- **Signal-Only Fallback (works immediately with zero extra installs):** PCM `.wav` decoding via stdlib `wave`, VAD/SNR quality gate, spectral/pitch/splicing feature analysis, and interactive waveform peaks.
+- **Universal Audio Formats (`.mp3`, `.m4a`, `.flac`, `.webm` mic recordings):** Install `FFmpeg` on PATH (recommended) or `pip install -r backend/requirements-ml.txt`.
+- **Cloud Pretrained Wav2Vec2 (`0 GB VRAM`):** Set `HF_API_TOKEN=hf_...` in `backend/.env` and keep the Audio model provider set to `hf_api` in the Admin Console.
+- **Local RTX 3050 4GB FP16 Wav2Vec2:** Install PyTorch CUDA + `transformers` (`requirements-ml.txt`) and switch the Audio model provider to `local_gpu`.
